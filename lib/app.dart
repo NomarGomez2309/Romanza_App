@@ -10,6 +10,7 @@ import 'preferences/palette_controller.dart';
 import 'preferences/palette_repository.dart';
 import 'features/auth/auth_repository.dart';
 import 'features/auth/auth_gate.dart';
+import 'services/couple_repository.dart';
 
 class RomanzaApp extends StatefulWidget {
   const RomanzaApp({
@@ -18,12 +19,16 @@ class RomanzaApp extends StatefulWidget {
     this.paletteRepository,
     this.preferencesStore,
     this.authRepository,
+    this.authRepositoryBuilder,
+    this.pairingRepositoryBuilder,
     this.homeBuilder,
   });
   final Future<void> Function() initialize;
   final PaletteRepository? paletteRepository;
   final PreferencesStore? preferencesStore;
   final AuthRepository? authRepository;
+  final AuthRepository Function()? authRepositoryBuilder;
+  final CoupleRepository? Function()? pairingRepositoryBuilder;
   // Explicit alternate entry point for the experimental secure-core flow.
   final WidgetBuilder? homeBuilder;
   @override
@@ -34,6 +39,7 @@ class _RomanzaAppState extends State<RomanzaApp> {
   late Future<void> _initialization;
   late final PaletteController _palette;
   AuthRepository? _auth;
+  CoupleRepository? _pairing;
   @override
   void initState() {
     super.initState();
@@ -51,7 +57,11 @@ class _RomanzaAppState extends State<RomanzaApp> {
       _palette.load(),
     ]).timeout(const Duration(seconds: 20));
     if (widget.homeBuilder == null) {
-      _auth = widget.authRepository ?? FirebaseAuthRepository();
+      _auth =
+          widget.authRepository ??
+          widget.authRepositoryBuilder?.call() ??
+          FirebaseAuthRepository();
+      _pairing = widget.pairingRepositoryBuilder?.call();
     }
   }
 
@@ -106,7 +116,10 @@ class _RomanzaAppState extends State<RomanzaApp> {
           }
           return AuthGate(
             repository: _auth!,
-            authenticated: (_) => HomeShell(paletteController: _palette),
+            authenticated: (_) => HomeShell(
+              paletteController: _palette,
+              pairingRepository: _pairing,
+            ),
           );
         },
       ),

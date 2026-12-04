@@ -1,7 +1,7 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../features/pairing/pairing_actions.dart';
 import '../services/auth_service.dart';
 import '../services/couple_repository.dart';
 import '../services/profile_repository.dart';
@@ -355,206 +355,35 @@ class PairingPage extends StatefulWidget {
   });
   final SessionController session;
   final CoupleRepository repository;
+
   @override
   State<PairingPage> createState() => _PairingPageState();
 }
 
 class _PairingPageState extends State<PairingPage> {
-  final _token = TextEditingController();
-  late final String? _initialUid;
-  String? _createdToken;
-  String? _inviteId;
-  String? _message;
-  bool _busy = false;
-  @override
-  void initState() {
-    super.initState();
-    _initialUid = widget.session.user?.uid;
-    widget.session.addListener(_changed);
-  }
-
-  void _changed() {
-    if (!mounted) return;
-    if (widget.session.user?.uid != _initialUid) {
-      _createdToken = null;
-      _inviteId = null;
-      _message = null;
-      _token.clear();
-    }
-    setState(() {});
-  }
+  late final _initialUid = widget.session.user?.uid;
 
   @override
-  void dispose() {
-    widget.session.removeListener(_changed);
-    _token.dispose();
-    super.dispose();
-  }
-
-  Future<bool> _confirm(String title, String body) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: Text(body),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Confirmar'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-  Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _message = null;
-    });
-    try {
-      await action();
-    } catch (e) {
-      if (mounted) {
-        _message = e is FirebaseFunctionsException
-            ? e.message
-            : authErrorMessage(e);
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.session,
+    builder: (context, _) {
+      final s = widget.session;
+      if (s.user?.uid != _initialUid ||
+          s.user?.verified != true ||
+          ![SessionStage.pairing, SessionStage.dashboard].contains(s.stage)) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Mi Pareja')),
+          body: const Center(
+            child: Text('Vuelve al inicio para continuar con tu sesión.'),
+          ),
+        );
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Widget _button(String label, Future<void> Function() action) => FilledButton(
-    onPressed: _busy ? null : () => _run(action),
-    child: Text(label),
+      return PairingActions(
+        repository: widget.repository,
+        coupleId: s.profile?.coupleId,
+        partnerId: s.profile?.partnerId,
+        activeInviteId: s.profile?.activeInviteId,
+      );
+    },
   );
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.session;
-    // Do not leave a previously pushed route visible after logout or a policy change.
-    final allowed =
-        s.user?.uid == _initialUid &&
-        s.user?.verified == true &&
-        [SessionStage.pairing, SessionStage.dashboard].contains(s.stage);
-    final coupleId = s.profile?.coupleId;
-    final inviteId = s.profile?.activeInviteId ?? _inviteId;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Mi Pareja')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            if (!allowed)
-              const Text('Vuelve al inicio para continuar con tu sesión.')
-            else if (coupleId != null) ...[
-              StreamBuilder<Map<String, dynamic>?>(
-                stream: widget.repository.watchCouple(coupleId),
-                builder: (context, snap) {
-                  if (snap.hasError) {
-                    return const Text(
-                      'No pudimos cargar el vínculo. Revisa tu conexión.',
-                    );
-                  }
-                  final profiles = snap.data?['profiles'] as Map?;
-                  final partner = profiles?[s.profile?.partnerId] as Map?;
-                  return Text(
-                    partner?['displayName'] as String? ?? 'Pareja vinculada',
-                  );
-                },
-              ),
-              _button('Desvincularme', () async {
-                if (await _confirm(
-                  '¿Desvincular pareja?',
-                  'Se cerrará el acceso compartido para ambos. Cerrar sesión no produce este cambio.',
-                )) {
-                  await widget.repository.unlink();
-                }
-              }),
-            ] else ...[
-              const Text(
-                'Invita a tu pareja. El código caduca en 15 minutos y ambos confirmaréis antes de vincular las cuentas.',
-              ),
-              _button('Crear invitación', () async {
-                final invite = await widget.repository.createInvite();
-                if (!mounted) return;
-                setState(() {
-                  _createdToken = invite['token'] as String;
-                  _inviteId = invite['inviteId'] as String;
-                });
-              }),
-              if (_createdToken != null) ...[
-                SelectableText(_createdToken!),
-                _button('Copiar invitación', () async {
-                  await Clipboard.setData(ClipboardData(text: _createdToken!));
-                }),
-              ],
-              if (inviteId != null)
-                StreamBuilder<Map<String, dynamic>?>(
-                  stream: widget.repository.watchInvite(inviteId),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      return const Text('No pudimos cargar la invitación.');
-                    }
-                    final invite = snap.data;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Estado: ${invite?['status'] ?? 'cargando'}'),
-                        if (invite?['status'] == 'requested')
-                          _button(
-                            'Confirmar a ${invite?['candidateName']}',
-                            () async {
-                              if (await _confirm(
-                                'Confirmar pareja',
-                                '¿Quieres vincular tu cuenta con ${invite?['candidateName']}?',
-                              )) {
-                                await widget.repository.confirm(inviteId);
-                              }
-                            },
-                          ),
-                        if (invite?['status'] == 'open' ||
-                            invite?['status'] == 'requested')
-                          _button(
-                            'Revocar invitación',
-                            () => widget.repository.revoke(inviteId),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              const SizedBox(height: 24),
-              TextField(
-                controller: _token,
-                decoration: const InputDecoration(labelText: 'Código recibido'),
-              ),
-              _button('Revisar invitación', () async {
-                final token = _token.text.trim();
-                final preview = await widget.repository.preview(token);
-                if (!mounted) return;
-                if (await _confirm(
-                  'Invitación de ${preview['ownerName']}',
-                  'Enviarás una solicitud. La otra persona tendrá que confirmarla.',
-                )) {
-                  await widget.repository.request(token);
-                  if (mounted) {
-                    setState(
-                      () => _message =
-                          'Solicitud enviada. Esperando la confirmación de tu pareja.',
-                    );
-                  }
-                }
-              }),
-            ],
-            if (_busy) const LinearProgressIndicator(),
-            if (_message != null) Text(_message!),
-          ],
-        ),
-      ),
-    );
-  }
 }

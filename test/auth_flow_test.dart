@@ -86,6 +86,59 @@ void main() {
     expect(session.stage, SessionStage.authenticated);
     session.dispose();
   });
+  testWidgets('a saved account can resend after verification delivery stalls', (
+    tester,
+  ) async {
+    final repository = FakeAuthRepository(user: null)
+      ..verificationPending = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: romanzaTheme(RomanzaPalette.defaultPalette),
+        home: AuthGate(
+          repository: repository,
+          authenticated: (_) => const Text('Privado'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Continuar con correo'));
+    await tester.tap(find.text('Continuar con correo'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('auth-email')),
+      'new@example.invalid',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('auth-password')),
+      'StrongPassword123!',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('auth-confirmation')),
+      'StrongPassword123!',
+    );
+    final submit = find.widgetWithText(FilledButton, 'Crear cuenta');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Revisa tu correo'), findsOneWidget);
+    expect(repository.verificationCalls, 1);
+
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('La cuenta se creó'), findsOneWidget);
+    expect(repository.profileCalls, 0);
+
+    repository.verificationPending = null;
+    final resend = find.widgetWithText(OutlinedButton, 'Reenviar correo');
+    await tester.ensureVisible(resend);
+    await tester.tap(resend);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reenviar en'), findsOneWidget);
+    expect(repository.verificationCalls, 2);
+    expect(repository.loginCalls, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
   test('disabled and deleted accounts leave authenticated screens', () async {
     for (final code in [
       'user-disabled',

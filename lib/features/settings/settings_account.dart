@@ -23,15 +23,14 @@ class SettingsAccount {
 /// Reads the existing profile schema without changing membership or permissions.
 /// A denied partner-profile read is an error, never an unlinked state.
 class SettingsAccountSubscription {
-  SettingsAccountSubscription(this.onChanged) {
-    _auth = FirebaseAuth.instance.authStateChanges().listen(
+  SettingsAccountSubscription(this.onChanged, FirebaseAuth auth, this._db) {
+    _auth = auth.authStateChanges().listen(
       _userChanged,
       onError: (Object _) {
         ++_generation;
         ++_linkGeneration;
         _profile?.cancel();
         _couple?.cancel();
-        _partner?.cancel();
         onChanged(
           const SettingsAccount(
             status: AccountStatus.error,
@@ -42,21 +41,17 @@ class SettingsAccountSubscription {
     );
   }
   final void Function(SettingsAccount) onChanged;
+  final FirebaseFirestore _db;
   StreamSubscription<User?>? _auth;
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _profile,
-      _couple,
-      _partner;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _profile, _couple;
   int _generation = 0;
   int _linkGeneration = 0;
-  int _partnerGeneration = 0;
 
   void _userChanged(User? user) {
     final generation = ++_generation;
     ++_linkGeneration;
-    ++_partnerGeneration;
     _profile?.cancel();
     _couple?.cancel();
-    _partner?.cancel();
     if (user == null) {
       onChanged(const SettingsAccount());
       return;
@@ -67,7 +62,7 @@ class SettingsAccountSubscription {
         partnerStatus: PartnerStatus.loading,
       ),
     );
-    _profile = FirebaseFirestore.instance
+    _profile = _db
         .collection('users')
         .doc(user.uid)
         .snapshots()
@@ -76,7 +71,6 @@ class SettingsAccountSubscription {
             if (generation != _generation) return;
             final linkGeneration = ++_linkGeneration;
             _couple?.cancel();
-            _partner?.cancel();
             final data = snapshot.data() ?? {};
             final name = _text(data['name']) ?? _text(user.displayName);
             final photo = _text(data['photoUrl']) ?? _text(user.photoURL);
@@ -111,17 +105,19 @@ class SettingsAccountSubscription {
               return;
             }
             emit(PartnerStatus.loading);
-            _couple = FirebaseFirestore.instance
+            _couple = _db
                 .collection('couples')
                 .doc(coupleId)
-                .snapshots()
+                .snapshots(includeMetadataChanges: true)
                 .listen((couple) {
                   if (generation != _generation ||
                       linkGeneration != _linkGeneration) {
                     return;
                   }
-                  _partner?.cancel();
-                  final partnerGeneration = ++_partnerGeneration;
+                  if (couple.metadata.isFromCache) {
+                    emit(PartnerStatus.loading);
+                    return;
+                  }
                   final record = couple.data();
                   if (record == null) {
                     emit(
@@ -150,39 +146,24 @@ class SettingsAccountSubscription {
                     emit(PartnerStatus.error);
                     return;
                   }
-                  emit(PartnerStatus.loading);
-                  _partner = FirebaseFirestore.instance
-                      .collection('users')
-                      .doc(others.single)
-                      .snapshots()
-                      .listen(
-                        (partner) {
-                          if (partnerGeneration != _partnerGeneration) return;
-                          final profile = partner.data();
-                          final partnerName = _text(profile?['name']);
-                          if (partnerName == null) {
-                            emit(PartnerStatus.error);
-                            return;
-                          }
-                          emit(
-                            PartnerStatus.linked,
-                            partnerName: partnerName,
-                            partnerPhoto: _text(profile?['photoUrl']),
-                          );
-                        },
-                        onError: (Object _) {
-                          if (partnerGeneration == _partnerGeneration) {
-                            emit(PartnerStatus.error);
-                          }
-                        },
-                      );
+                  final profiles = record['profiles'];
+                  final partner = profiles is Map
+                      ? profiles[others.single]
+                      : null;
+                  final partnerName = partner is Map
+                      ? _text(partner['displayName'])
+                      : null;
+                  if (partnerName == null) {
+                    emit(PartnerStatus.error);
+                    return;
+                  }
+                  emit(PartnerStatus.linked, partnerName: partnerName);
                 }, onError: (Object _) => emit(PartnerStatus.error));
           },
           onError: (Object _) {
             if (generation != _generation) return;
             ++_linkGeneration;
             _couple?.cancel();
-            _partner?.cancel();
             onChanged(
               SettingsAccount(
                 status: AccountStatus.error,
@@ -200,10 +181,8 @@ class SettingsAccountSubscription {
   void dispose() {
     ++_generation;
     ++_linkGeneration;
-    ++_partnerGeneration;
     _auth?.cancel();
     _profile?.cancel();
     _couple?.cancel();
-    _partner?.cancel();
   }
 }

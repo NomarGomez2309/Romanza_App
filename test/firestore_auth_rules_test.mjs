@@ -41,7 +41,7 @@ test('verified profiles are private and membership cannot be self granted', asyn
   } }] };
   assert.equal((await request(':commit', token(uid), coupleWrite)).status, 403);
   assert.equal((await request(':commit', 'owner', coupleWrite)).status, 200);
-  // Shared modules remain unavailable until the invitation backend exists.
+  // A malformed couple document without active status is still unreadable.
   assert.equal((await request(`/couples/${uid}`, token(uid))).status, 403);
   assert.equal((await request(`/couples/${uid}`, token('outsider'))).status, 403);
   assert.equal((await request(':commit', token(uid), coupleWrite)).status, 403);

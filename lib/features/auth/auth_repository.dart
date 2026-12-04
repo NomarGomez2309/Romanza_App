@@ -41,11 +41,17 @@ abstract interface class AuthRepository {
 /// Firebase owns credentials and native session persistence. No tokens/passwords
 /// are copied into application storage or profile documents.
 class FirebaseAuthRepository implements AuthRepository {
-  FirebaseAuthRepository({FirebaseAuth? auth, FirebaseFirestore? database})
-    : _auth = auth ?? FirebaseAuth.instance,
-      _database = database ?? FirebaseFirestore.instance;
+  FirebaseAuthRepository({
+    FirebaseAuth? auth,
+    FirebaseFirestore? database,
+    this.enableGoogleSignIn = true,
+  }) : _auth = auth ?? FirebaseAuth.instance,
+       _database = database ?? FirebaseFirestore.instance;
   final FirebaseAuth _auth;
   final FirebaseFirestore _database;
+  final bool enableGoogleSignIn;
+  FirebaseAuth get firebaseAuth => _auth;
+  FirebaseFirestore get firestore => _database;
   Future<void>? _googleReady;
   AuthIdentity? _identity(User? user) => user == null
       ? null
@@ -100,6 +106,12 @@ class FirebaseAuthRepository implements AuthRepository {
   });
   @override
   Future<void> google() => _run(() async {
+    if (!enableGoogleSignIn) {
+      throw const AuthFailure(
+        'google-disabled',
+        'En este entorno de prueba, usa un correo de prueba para continuar.',
+      );
+    }
     if (kIsWeb) {
       await _auth.signInWithPopup(GoogleAuthProvider());
     } else {
@@ -258,6 +270,8 @@ class FirebaseAuthRepository implements AuthRepository {
       'No pudimos iniciar sesión. Revisa tus datos o recupera tu contraseña.',
     'email-already-in-use' =>
       'No pudimos crear la cuenta con esos datos. Prueba iniciar sesión o recuperar tu contraseña.',
+    'keychain-error' =>
+      'No pudimos guardar la sesión en este dispositivo. Si acabas de crear la cuenta, vuelve a iniciar sesión con el mismo correo.',
     'weak-password' || 'password-does-not-meet-requirements' =>
       'La contraseña no cumple los requisitos de seguridad de Firebase. Usa una contraseña más segura.',
     'network-request-failed' =>

@@ -15,12 +15,14 @@ class TodayScreen extends StatelessWidget {
     this.onCamera,
     this.profileFocus,
     this.importantDates = const [],
+    this.pairingStatus = 'Aún no hay una pareja vinculada',
     this.now,
   });
   final VoidCallback onProfile, onPlans, onMemories;
   final VoidCallback? onCamera;
   final FocusNode? profileFocus;
   final List<ImportantDate> importantDates;
+  final String pairingStatus;
   final DateTime? now;
 
   @override
@@ -30,14 +32,18 @@ class TodayScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CoupleHeader(onProfile: onProfile, focusNode: profileFocus),
+          CoupleHeader(
+            onProfile: onProfile,
+            focusNode: profileFocus,
+            profileLabel: 'Usuario y preferencias. $pairingStatus',
+          ),
           const SizedBox(height: 8),
           Semantics(
             header: true,
             child: Text('Hoy, contigo', style: RomanzaType.greeting),
           ),
           Text(
-            'Aún no hay una pareja vinculada',
+            pairingStatus,
             style: RomanzaType.days.copyWith(color: c.secondary),
           ),
           const SizedBox(height: 16),

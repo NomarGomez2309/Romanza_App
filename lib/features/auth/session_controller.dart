@@ -13,6 +13,8 @@ enum SessionStage {
 }
 
 class SessionController extends ChangeNotifier {
+  static const _verificationTimeout = Duration(seconds: 20);
+
   SessionController(this.repository) {
     _subscription = repository.changes.listen(_received, onError: _failed);
     _startup = Timer(const Duration(seconds: 15), () {
@@ -131,12 +133,7 @@ class SessionController extends ChangeNotifier {
   Future<void> register(String email, String password) => _action(() async {
     await repository.register(email, password);
     await _received(repository.current);
-    try {
-      await _sendVerification();
-    } catch (_) {
-      error =
-          'La cuenta se creó, pero no pudimos enviar el correo de verificación. Puedes reenviarlo.';
-    }
+    await _sendVerification(newAccount: true);
   });
   Future<void> resetPassword(String email) => _action(() async {
     await repository.resetPassword(email);
@@ -148,8 +145,29 @@ class SessionController extends ChangeNotifier {
     await _action(_sendVerification);
   }
 
-  Future<void> _sendVerification() async {
-    await repository.sendVerification();
+  Future<void> _sendVerification({bool newAccount = false}) async {
+    final uid = identity?.uid;
+    if (_disposed || uid == null || stage != SessionStage.verification) return;
+
+    String? sendError;
+    try {
+      await repository.sendVerification().timeout(_verificationTimeout);
+    } on TimeoutException {
+      sendError =
+          'No pudimos confirmar el envío. Revisa tu correo o reenvíalo.';
+    } catch (failure) {
+      sendError = _message(failure);
+    }
+
+    if (_disposed ||
+        identity?.uid != uid ||
+        stage != SessionStage.verification) {
+      return;
+    }
+    if (sendError != null) {
+      error = newAccount ? 'La cuenta se creó. $sendError' : sendError;
+      return;
+    }
     verificationCooldown = 60;
     notice = 'Revisa tu correo y la carpeta de spam.';
     _cooldownTimer?.cancel();
@@ -161,7 +179,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> checkVerification() => _action(() async {
-    await repository.refresh();
+    await repository.refresh().timeout(_verificationTimeout);
     await _received(repository.current);
     if (stage == SessionStage.verification) {
       notice = 'El correo todavía figura como pendiente de verificar.';

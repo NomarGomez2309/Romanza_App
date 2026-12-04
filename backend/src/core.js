@@ -56,8 +56,10 @@ function createCore(db, clock = () => Date.now()) {
   }
   async function ready(tx, snap, version) {
     const p = snap.data();
-    if (!snap.exists || p.uid !== snap.id || typeof p.displayName !== 'string' ||
-        p.displayName.trim().length < 1 || p.displayName.length > 60 ||
+    const name = p?.displayName ?? p?.name;
+    const limit = p?.displayName != null ? 60 : 100;
+    if (!snap.exists || p.uid !== snap.id || typeof name !== 'string' ||
+        name.trim().length < 1 || name.length > limit ||
         p.acceptedTermsVersion !== version || !(p.acceptedTermsAt instanceof Timestamp)) {
       fail('failed-precondition', 'Completa tu perfil y acepta las condiciones vigentes.');
     }
@@ -66,7 +68,7 @@ function createCore(db, clock = () => Date.now()) {
         !(consent.data().acceptedAt instanceof Timestamp)) {
       fail('failed-precondition', 'Acepta las condiciones vigentes para continuar.');
     }
-    return p;
+    return {...p, displayName: name.trim()};
   }
   function validInvite(snap, ownerSnap) {
     const i = snap.data();
@@ -130,11 +132,13 @@ function createCore(db, clock = () => Date.now()) {
         const [owner, profile, legal] = await Promise.all([
           tx.get(userRef(snap.data().ownerUid)), tx.get(userRef(uid)), tx.get(legalRef)]);
         const i = validInvite(snap, owner);
-        const p = await ready(tx, profile, legalVersion(legal));
+        const version = legalVersion(legal);
+        const p = await ready(tx, profile, version);
         if (i.ownerUid === uid || p.coupleId || i.status !== 'open') {
           fail('failed-precondition', 'No puedes utilizar esta invitación.');
         }
-        return {ownerName: owner.data().displayName};
+        const inviter = await ready(tx, owner, version);
+        return {ownerName: inviter.displayName};
       });
     },
     async requestInvite(request) {
@@ -205,10 +209,18 @@ function createCore(db, clock = () => Date.now()) {
     async unlinkCouple(request) {
       const uid = await caller(request);
       if (request.data?.confirmed !== true) fail('invalid-argument', 'Confirma la desvinculación.');
+      const expectedId = request.data?.coupleId;
+      if (expectedId != null && (typeof expectedId !== 'string' || !/^[A-Za-z0-9]{20}$/.test(expectedId))) {
+        fail('invalid-argument', 'El vínculo no es válido.');
+      }
       await db.runTransaction(async tx => {
         const profile = await tx.get(userRef(uid));
+        if (!profile.exists) fail('failed-precondition', 'Completa tu perfil primero.');
         const id = profile.data()?.coupleId;
-        if (!id) fail('failed-precondition', 'No tienes pareja vinculada.');
+        if (!id) return;
+        if (expectedId != null && expectedId !== id) {
+          fail('failed-precondition', 'Tu vínculo cambió. Revísalo antes de desvincular.');
+        }
         const ref = db.doc(`couples/${id}`);
         const couple = await tx.get(ref);
         const c = couple.data();

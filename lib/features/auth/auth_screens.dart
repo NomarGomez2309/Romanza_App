@@ -253,7 +253,7 @@ class EmailVerificationScreen extends StatelessWidget {
           const AuthIntro(
             title: 'Revisa tu correo',
             subtitle:
-                'Un pequeño paso para cuidar tu cuenta. Abre el enlace que te enviamos y vuelve aquí.',
+                'Abre el enlace de verificación y vuelve aquí. Si el correo no llega, puedes reenviarlo.',
             icon: RomanzaSymbol.mail,
           ),
           if (session.identity?.email != null)

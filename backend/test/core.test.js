@@ -64,6 +64,20 @@ test('invitation stores only a hash, previews identity and requires both confirm
   await rejected(core.confirmInvite(request('a', invite)), 'failed-precondition');
   await rejected(core.requestInvite(request('c', invite)), 'not-found');
 });
+test('the app profile name works without exposing private profile fields', async () => {
+  for (const uid of ['a', 'b']) {
+    const ref = db.doc(`users/${uid}`);
+    const fields = (await ref.get()).data();
+    delete fields.displayName;
+    await ref.set({...fields, name: ` ${uid.toUpperCase()} `, email: `${uid}@example.test`});
+  }
+  const invite = await core.createInvite(request('a'));
+  assert.deepEqual(await core.previewInvite(request('b', invite)), {ownerName: 'A'});
+  await core.requestInvite(request('b', invite));
+  const {coupleId} = await core.confirmInvite(request('a', invite));
+  const {profiles} = (await db.doc(`couples/${coupleId}`).get()).data();
+  assert.deepEqual(profiles, {a: {displayName: 'A'}, b: {displayName: 'B'}});
+});
 test('self-link, superseded, revoked, expired and invalid invites fail', async () => {
   const old = await core.createInvite(request('a'));
   await rejected(core.previewInvite(request('a', old)), 'failed-precondition');
@@ -106,10 +120,16 @@ test('unlink clears both profiles and closes shared access atomically', async ()
   await core.requestInvite(request('b', invite));
   const {coupleId} = await core.confirmInvite(request('a', invite));
   await rejected(core.unlinkCouple(request('a')), 'invalid-argument');
-  await core.unlinkCouple(request('b', {confirmed: true}));
+  await core.unlinkCouple(request('b', {confirmed: true, coupleId}));
   assert.equal((await db.doc(`couples/${coupleId}`).get()).data().status, 'ended');
   assert.equal((await db.doc('users/a').get()).data().coupleId, null);
   assert.equal((await db.doc('users/b').get()).data().partnerId, null);
+  assert.deepEqual(await core.unlinkCouple(request('b', {confirmed: true, coupleId})), {status: 'ended'});
+  const nextInvite = await core.createInvite(request('c'));
+  await core.requestInvite(request('b', nextInvite));
+  const next = await core.confirmInvite(request('c', nextInvite));
+  await rejected(core.unlinkCouple(request('b', {confirmed: true, coupleId})), 'failed-precondition');
+  assert.equal((await db.doc(`couples/${next.coupleId}`).get()).data().status, 'active');
 });
 test('failed guesses consume the server rate limit', async () => {
   const data = {token: 'x'.repeat(43)};

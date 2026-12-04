@@ -54,6 +54,16 @@ service cloud.firestore {
         ]) && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
+    match /legal/current {
+      allow get: if verified();
+    }
+    match /invites/{inviteId} {
+      allow get: if verified() && resource.data.ownerUid == request.auth.uid;
+    }
+    match /couples/{coupleId} {
+      allow get: if verified() && resource.data.status == 'active'
+        && request.auth.uid in resource.data.members;
+    }
   }
 }
 

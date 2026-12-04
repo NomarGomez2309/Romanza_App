@@ -1,7 +1,5 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import '../../design_system/romanza_icon.dart';
 import '../../design_system/romanza_theme.dart';
 import '../../preferences/palette_controller.dart';
@@ -10,13 +8,22 @@ import 'settings_account.dart';
 import 'settings_localizations.dart';
 import 'legal_draft_screen.dart';
 import 'account_screen.dart';
+import '../auth/auth_repository.dart';
+import '../auth/session_scope.dart';
+import '../../services/couple_repository.dart';
+import '../pairing/pairing_setup_screen.dart';
+import '../pairing/pairing_profile.dart';
 
 Future<void> openSettings(
   BuildContext context,
   PaletteController controller, {
   FocusNode? returnFocus,
+  CoupleRepository? pairingRepository,
+  PairingProfile? pairingProfile,
 }) async {
   final previousFocus = returnFocus ?? FocusManager.instance.primaryFocus;
+  final session = SessionScope.maybeOf(context);
+  final repository = session?.repository;
   final destination = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -27,7 +34,10 @@ Future<void> openSettings(
     sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : const AnimationStyle(duration: Duration(milliseconds: 250)),
-    builder: (_) => const _LiveSettingsSheet(),
+    builder: (_) => _LiveSettingsSheet(
+      repository: repository,
+      pairingProfile: pairingProfile,
+    ),
   );
   if (previousFocus?.context != null) previousFocus!.requestFocus();
   if (!context.mounted || destination == null) return;
@@ -35,6 +45,21 @@ Future<void> openSettings(
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Sesión cerrada')));
+    return;
+  }
+  if (destination == 'Administración de pareja' &&
+      pairingRepository != null &&
+      pairingProfile != null) {
+    final identity = session?.identity;
+    if (identity == null || !identity.verified) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PairingSetupScreen(
+          repository: pairingRepository,
+          pairingProfile: pairingProfile,
+        ),
+      ),
+    );
     return;
   }
   await Navigator.of(context).push(
@@ -49,7 +74,12 @@ Future<void> openSettings(
 }
 
 class _LiveSettingsSheet extends StatefulWidget {
-  const _LiveSettingsSheet();
+  const _LiveSettingsSheet({
+    required this.repository,
+    required this.pairingProfile,
+  });
+  final AuthRepository? repository;
+  final PairingProfile? pairingProfile;
   @override
   State<_LiveSettingsSheet> createState() => _LiveSettingsSheetState();
 }
@@ -60,14 +90,19 @@ class _LiveSettingsSheetState extends State<_LiveSettingsSheet> {
   @override
   void initState() {
     super.initState();
-    if (Firebase.apps.isNotEmpty) {
+    final repository = widget.repository;
+    if (repository is FirebaseAuthRepository) {
       account = const SettingsAccount(
         status: AccountStatus.loading,
         partnerStatus: PartnerStatus.loading,
       );
-      subscription = SettingsAccountSubscription((value) {
-        if (mounted) setState(() => account = value);
-      });
+      subscription = SettingsAccountSubscription(
+        (value) {
+          if (mounted) setState(() => account = value);
+        },
+        repository.firebaseAuth,
+        repository.firestore,
+      );
     }
   }
 
@@ -78,12 +113,30 @@ class _LiveSettingsSheetState extends State<_LiveSettingsSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => SettingsSheet(
-    account: account,
-    onSignOut:
-        Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null
-        ? () => FirebaseAuth.instance.signOut()
-        : null,
+  Widget build(BuildContext context) {
+    final pairing = widget.pairingProfile;
+    if (pairing == null) return _sheet(account);
+    return ListenableBuilder(
+      listenable: pairing,
+      builder: (context, _) {
+        final data = pairing.profile;
+        if (data == null || data['coupleId'] != null) return _sheet(account);
+        return _sheet(
+          SettingsAccount(
+            status: account.status,
+            name: account.name,
+            photoUrl: account.photoUrl,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sheet(SettingsAccount currentAccount) => SettingsSheet(
+    account: currentAccount,
+    onSignOut: widget.repository?.current == null
+        ? null
+        : widget.repository?.signOut,
   );
 }
 
@@ -495,11 +548,6 @@ class SettingsDetail extends StatelessWidget {
               ),
             ] else
               Text(switch (title) {
-                'Cuenta' =>
-                  Firebase.apps.isEmpty ||
-                          FirebaseAuth.instance.currentUser == null
-                      ? 'No hay una sesión iniciada.'
-                      : 'Correo: ${FirebaseAuth.instance.currentUser!.email ?? "No disponible"}\nLa edición del perfil estará disponible en una próxima entrega.',
                 'Administración de pareja' =>
                   'Las invitaciones mediante enlace estarán disponibles en una próxima entrega.',
                 _ =>

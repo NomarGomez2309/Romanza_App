@@ -14,7 +14,7 @@ class FakeAuthRepository implements AuthRepository {
   int nameSaves = 0;
   final events = StreamController<AuthIdentity?>.broadcast(sync: true);
   AuthFailure? failure, refreshFailure, profileFailure;
-  Completer<void>? pending, namePending;
+  Completer<void>? pending, namePending, verificationPending;
   int loginCalls = 0, profileCalls = 0, verificationCalls = 0;
   String? lastPassword;
   @override
@@ -56,6 +56,7 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> sendVerification() async {
     verificationCalls++;
+    await verificationPending?.future;
     if (failure != null) throw failure!;
   }
 
