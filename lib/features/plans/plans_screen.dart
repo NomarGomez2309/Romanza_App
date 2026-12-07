@@ -2,23 +2,44 @@ import 'package:flutter/material.dart';
 import '../../design_system/components.dart';
 import '../../design_system/romanza_icon.dart';
 import '../../design_system/romanza_theme.dart';
+import 'plan.dart';
+export 'plan.dart';
 
 part 'plan_draft.dart';
 part 'plan_editor.dart';
 
-/// Interactive design prototype. Drafts belong to this widget's session;
-/// no remote data, fictitious partner, reminders or shared persistence.
 class PlansScreen extends StatefulWidget {
-  const PlansScreen({super.key, this.initialPlans = const [], this.now});
+  const PlansScreen({
+    super.key,
+    this.initialPlans = const [],
+    this.now,
+    this.sharedPlans,
+    this.sharedStatus,
+    this.onRetry,
+    this.newSharedId,
+    this.createSharedPlan,
+    this.focusDate,
+  });
   final List<PlanDraft> initialPlans;
   final DateTime? now;
+  final List<PlanDraft>? sharedPlans;
+  final String? sharedStatus;
+  final VoidCallback? onRetry;
+  final String Function()? newSharedId;
+  final Future<void> Function(PlanDraft)? createSharedPlan;
+  final DateTime? focusDate;
   @override
   State<PlansScreen> createState() => _PlansScreenState();
 }
 
 class _PlansScreenState extends State<PlansScreen> {
-  late DateTime selected = _day(widget.now ?? DateTime.now());
-  late List<PlanDraft> plans = [...widget.initialPlans];
+  late DateTime selected = _day(
+    widget.focusDate ?? widget.now ?? DateTime.now(),
+  );
+  late final _drafts = [...widget.initialPlans];
+  bool get _shared => widget.sharedPlans != null;
+  bool get _canCreate => !_shared || widget.createSharedPlan != null;
+  List<PlanDraft> get plans => widget.sharedPlans ?? _drafts;
   bool calendar = false;
   bool monthExpanded = false;
   int serial = 0;
@@ -39,22 +60,29 @@ class _PlansScreenState extends State<PlansScreen> {
         ..sort((a, b) => a.start.compareTo(b.start));
 
   Future<void> edit([PlanDraft? existing]) async {
+    final id =
+        existing?.id ??
+        widget.newSharedId?.call() ??
+        'draft-${DateTime.now().microsecondsSinceEpoch}-${serial++}';
     final result = await showModalBottomSheet<PlanDraft>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      isDismissible: !_shared,
+      enableDrag: !_shared,
       builder: (_) => _PlanEditor(
         date: selected,
         existing: existing,
-        id:
-            existing?.id ??
-            'draft-${DateTime.now().microsecondsSinceEpoch}-${serial++}',
+        id: id,
+        save: widget.createSharedPlan,
       ),
     );
     if (!mounted || result == null) return;
     setState(() {
-      plans.removeWhere((p) => p.id == result.id);
-      plans.add(result);
+      if (!_shared) {
+        _drafts.removeWhere((p) => p.id == result.id);
+        _drafts.add(result);
+      }
       selected = _day(result.start);
     });
   }
@@ -118,8 +146,8 @@ class _PlansScreenState extends State<PlansScreen> {
       return;
     }
     setState(() {
-      plans.removeWhere((p) => p.id == plan.id);
-      if (action == 'done') plans.add(plan.completed());
+      _drafts.removeWhere((p) => p.id == plan.id);
+      if (action == 'done') _drafts.add(plan.completed());
     });
     if (action == 'delete') {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -128,7 +156,7 @@ class _PlansScreenState extends State<PlansScreen> {
           action: SnackBarAction(
             label: 'Deshacer',
             onPressed: () {
-              if (mounted) setState(() => plans.add(plan));
+              if (mounted) setState(() => _drafts.add(plan));
             },
           ),
         ),
@@ -155,7 +183,7 @@ class _PlansScreenState extends State<PlansScreen> {
               IconButton.filled(
                 key: const ValueKey('new-plan'),
                 tooltip: 'Crear un plan',
-                onPressed: edit,
+                onPressed: _canCreate ? edit : null,
                 style: IconButton.styleFrom(
                   backgroundColor: c.primary,
                   foregroundColor: c.onPrimary,
@@ -227,7 +255,19 @@ class _PlansScreenState extends State<PlansScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          if ((calendar ? month : today).isEmpty)
+          if (widget.sharedStatus case final status?)
+            RomanzaEmptyState(
+              icon: RomanzaSymbol.calendarDays,
+              title: 'Planes compartidos',
+              message: status,
+              action: widget.onRetry == null
+                  ? null
+                  : OutlinedButton(
+                      onPressed: widget.onRetry,
+                      child: const Text('Reintentar'),
+                    ),
+            )
+          else if ((calendar ? month : today).isEmpty)
             RomanzaEmptyState(
               icon: RomanzaSymbol.calendarDays,
               title: 'Dejen un hueco para ustedes',
@@ -235,7 +275,7 @@ class _PlansScreenState extends State<PlansScreen> {
                   ? 'Este mes puede empezar con un plan sencillo.'
                   : 'Todavía no hay planes. No hace falta una gran ocasión para compartir un rato.',
               action: OutlinedButton(
-                onPressed: edit,
+                onPressed: _canCreate ? edit : null,
                 child: const Text('Crear un plan'),
               ),
             )
@@ -261,11 +301,12 @@ class _PlansScreenState extends State<PlansScreen> {
               ),
             ],
           const SizedBox(height: 12),
-          Text(
-            'Vista de diseño · Los borradores duran esta sesión.',
-            textAlign: TextAlign.center,
-            style: RomanzaType.caption.copyWith(color: c.secondary),
-          ),
+          if (!_shared)
+            Text(
+              'Vista de diseño · Los borradores duran esta sesión.',
+              textAlign: TextAlign.center,
+              style: RomanzaType.caption.copyWith(color: c.secondary),
+            ),
           const SizedBox(height: 16),
         ],
       ),
@@ -515,7 +556,7 @@ class _PlansScreenState extends State<PlansScreen> {
       borderRadius: BorderRadius.circular(28),
       child: InkWell(
         key: ValueKey('plan-${plan.id}'),
-        onTap: () => details(plan),
+        onTap: _shared ? null : () => details(plan),
         borderRadius: BorderRadius.circular(28),
         child: Padding(
           padding: const EdgeInsets.all(20),

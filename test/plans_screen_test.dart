@@ -132,6 +132,52 @@ void main() {
     expect(find.text('Una llamada para dos'), findsOneWidget);
     expect(find.text('Un café sin prisas'), findsNothing);
   });
+
+  testWidgets('a failed shared save keeps the draft for retry', (tester) async {
+    final attempts = <PlanDraft>[];
+    final saved = <PlanDraft>[];
+    var generatedIds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: romanzaTheme(RomanzaPalette.defaultPalette),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (_, update) => PlansScreen(
+              now: anchor,
+              focusDate: DateTime(2026, 11, 23),
+              sharedPlans: saved,
+              newSharedId: () => 'plan-${++generatedIds}',
+              createSharedPlan: (plan) async {
+                attempts.add(plan);
+                if (attempts.length == 1) throw StateError('write failed');
+                update(() => saved.add(plan));
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('new-plan')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-title')),
+      '  Un plan para dos  ',
+    );
+    final save = find.byKey(const ValueKey('save-plan'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No pudimos guardar el plan'), findsOneWidget);
+    expect(saved, isEmpty);
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(save, findsNothing);
+    expect(attempts.map((plan) => plan.id), ['plan-1', 'plan-1']);
+    expect(saved.single.start, DateTime(2026, 11, 23, 19));
+    expect(find.text('Un plan para dos'), findsOneWidget);
+  });
+
   testWidgets('end date is explicit when a plan crosses midnight', (
     tester,
   ) async {

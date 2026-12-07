@@ -60,9 +60,29 @@ service cloud.firestore {
     match /invites/{inviteId} {
       allow get: if verified() && resource.data.ownerUid == request.auth.uid;
     }
+    function activeMember(couple) {
+      return verified() && couple.status == 'active'
+        && request.auth.uid in couple.members;
+    }
+    function validPlan(plan) {
+      let fields = ['title', 'start', 'minutes', 'kind', 'authorUid', 'createdAt'];
+      return plan.keys().hasAll(fields) && plan.keys().hasOnly(fields)
+        && plan.title is string && plan.title.size() <= 80
+        && plan.title.matches('.*[^[:space:]].*')
+        && plan.start is timestamp && plan.minutes is int && plan.minutes in [30, 60, 90, 120]
+        && plan.kind in ['date', 'home', 'out', 'distance']
+        && plan.authorUid == request.auth.uid && plan.createdAt == request.time;
+    }
     match /couples/{coupleId} {
-      allow get: if verified() && resource.data.status == 'active'
-        && request.auth.uid in resource.data.members;
+      allow get: if activeMember(resource.data);
+
+      match /plans/{planId} {
+        function canAccessPlans() {
+          return activeMember(get(/databases/$(database)/documents/couples/$(coupleId)).data);
+        }
+        allow read: if canAccessPlans();
+        allow create: if canAccessPlans() && validPlan(request.resource.data);
+      }
     }
   }
 }

@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
+import 'shared_plans_repository.dart';
+
 class CoupleRepository {
   CoupleRepository({
     FirebaseFunctions? functions,
@@ -11,6 +13,8 @@ class CoupleRepository {
   final FirebaseFunctions _functions;
   final FirebaseFirestore _db;
   final Duration? profileRefreshInterval;
+  SharedPlansRepository plansFor(String coupleId, String uid) =>
+      SharedPlansRepository(_db, coupleId, uid);
   Future<Map<String, dynamic>> _call(
     String name, [
     Map<String, dynamic>? data,

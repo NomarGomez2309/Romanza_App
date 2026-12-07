@@ -11,6 +11,7 @@ import 'today/important_date.dart';
 import '../services/couple_repository.dart';
 import 'auth/session_scope.dart';
 import 'pairing/pairing_profile.dart';
+import 'plans/shared_plans_feed.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -58,14 +59,17 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   int _selected = 0;
+  DateTime? _planFocus;
+  int _focusRequest = 0;
   void _select(int index) => setState(() => _selected = index);
   void _camera() => Navigator.of(
     context,
   ).push(MaterialPageRoute<void>(builder: (_) => const InstantCameraScreen()));
 
-  Widget _today(String pairingStatus) => TodayScreen(
+  Widget _today(String pairingStatus, PlanDraft? nextPlan) => TodayScreen(
     importantDates: widget.importantDates,
     pairingStatus: pairingStatus,
+    nextSharedPlan: nextPlan,
     profileFocus: _profileFocus,
     onProfile: () => openSettings(
       context,
@@ -75,41 +79,103 @@ class _HomeShellState extends State<HomeShell> {
       pairingProfile: _pairingProfile,
     ),
     onCamera: _camera,
-    onPlans: () => _select(1),
+    onPlans: () {
+      if (nextPlan == null) {
+        _select(1);
+      } else {
+        setState(() {
+          _planFocus = nextPlan.start;
+          _focusRequest++;
+          _selected = 1;
+        });
+      }
+    },
     onMemories: () => _select(2),
   );
 
+  static PlanDraft? _nextPlan(List<PlanDraft> plans) {
+    final now = DateTime.now();
+    PlanDraft? next;
+    for (final plan in plans) {
+      if (!plan.end.isAfter(now)) continue;
+      if (next == null || plan.start.isBefore(next.start)) next = plan;
+    }
+    return next;
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    extendBody: true,
-    body: SafeArea(
-      bottom: false,
-      child: IndexedStack(
-        index: _selected,
-        children: [
-          if (_pairingProfile == null)
-            _today('Aún no hay una pareja vinculada')
-          else
-            ListenableBuilder(
-              listenable: _pairingProfile!,
-              builder: (context, _) =>
-                  _today(switch (_pairingProfile!.profile) {
-                    {'coupleId': String _} => 'Pareja vinculada',
-                    null =>
-                      _pairingProfile!.hasError
-                          ? 'No pudimos consultar tu vínculo'
-                          : 'Consultando vínculo…',
-                    _ => 'Aún no hay una pareja vinculada',
-                  }),
+  Widget build(BuildContext context) {
+    final repository = widget.pairingRepository;
+    final pairing = _pairingProfile;
+    if (repository == null || pairing == null) {
+      return _layout('Aún no hay una pareja vinculada', const PlansScreen());
+    }
+    return ListenableBuilder(
+      listenable: pairing,
+      builder: (context, _) {
+        final profile = pairing.profile;
+        if (profile case {
+          'coupleId': final String coupleId,
+          'uid': final String uid,
+        }) {
+          final plansRepository = repository.plansFor(coupleId, uid);
+          return SharedPlansFeed(
+            key: ValueKey((uid, coupleId)),
+            repository: plansRepository,
+            refreshInterval: repository.profileRefreshInterval,
+            builder: (plans, status, retry, create) => _layout(
+              'Pareja vinculada',
+              PlansScreen(
+                key: ValueKey((coupleId, _focusRequest)),
+                sharedPlans: plans,
+                sharedStatus: status,
+                onRetry: retry,
+                newSharedId: plansRepository.newId,
+                createSharedPlan: create,
+                focusDate: _planFocus,
+              ),
+              nextPlan: _nextPlan(plans),
             ),
-          const PlansScreen(),
-          MemoriesScreen(onCamera: _camera),
-        ],
-      ),
-    ),
-    bottomNavigationBar: RomanzaNavigation(
-      selected: _selected,
-      onSelect: _select,
-    ),
-  );
+          );
+        }
+        final link = profile == null
+            ? pairing.hasError
+                  ? 'No pudimos consultar tu vínculo'
+                  : 'Consultando vínculo…'
+            : 'Aún no hay una pareja vinculada';
+        return _layout(
+          link,
+          PlansScreen(
+            sharedPlans: const [],
+            sharedStatus: profile == null
+                ? link
+                : 'Vincula tu cuenta en Mi Pareja para compartir planes.',
+            onRetry: profile == null && pairing.hasError
+                ? pairing.refresh
+                : null,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _layout(String pairingStatus, Widget plans, {PlanDraft? nextPlan}) =>
+      Scaffold(
+        extendBody: true,
+        body: SafeArea(
+          bottom: false,
+          child: IndexedStack(
+            index: _selected,
+            children: [
+              _today(pairingStatus, nextPlan),
+              plans,
+              MemoriesScreen(onCamera: _camera),
+            ],
+          ),
+        ),
+        bottomNavigationBar: RomanzaNavigation(
+          selected: _selected,
+          onSelect: _select,
+        ),
+      );
 }

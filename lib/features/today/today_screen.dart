@@ -5,6 +5,7 @@ import '../../design_system/components.dart';
 import '../../design_system/romanza_theme.dart';
 import 'important_date.dart';
 import 'upcoming_date_card.dart';
+import '../plans/plan.dart';
 
 class TodayScreen extends StatelessWidget {
   const TodayScreen({
@@ -16,6 +17,7 @@ class TodayScreen extends StatelessWidget {
     this.profileFocus,
     this.importantDates = const [],
     this.pairingStatus = 'Aún no hay una pareja vinculada',
+    this.nextSharedPlan,
     this.now,
   });
   final VoidCallback onProfile, onPlans, onMemories;
@@ -23,11 +25,14 @@ class TodayScreen extends StatelessWidget {
   final FocusNode? profileFocus;
   final List<ImportantDate> importantDates;
   final String pairingStatus;
+  final PlanDraft? nextSharedPlan;
   final DateTime? now;
 
   @override
   Widget build(BuildContext context) {
     final c = RomanzaColors.of(context);
+    final nextPlan = nextSharedPlan;
+    final dates = MaterialLocalizations.of(context);
     return RomanzaPage(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -67,8 +72,10 @@ class TodayScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           RomanzaPreviewCard(
-            title: 'Nuestro próximo plan',
-            subtitle: 'Algo bonito por hacer',
+            title: nextPlan?.title ?? 'Nuestro próximo plan',
+            subtitle: nextPlan == null
+                ? 'Algo bonito por hacer'
+                : '${dates.formatMediumDate(nextPlan.start)} · ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(nextPlan.start))}',
             leading: const RomanzaBadge(
               icon: RomanzaSymbol.calendarDays,
               shape: BadgeShape.hexagon,
